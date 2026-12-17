@@ -19,7 +19,16 @@ local function main()
     "timed out while refreshing the Mason registry"
   )
 
-  local pending, failed = {}, {}
+  local pending, failed, install_output = {}, {}, {}
+  local function capture_output(name, handle)
+    install_output[name] = {}
+    local function append(chunk)
+      table.insert(install_output[name], chunk)
+    end
+    handle:on("stdout", append)
+    handle:on("stderr", append)
+  end
+
   for _, name in ipairs(package_names) do
     local package = registry.get_package(name)
     if not package:is_installed() then
@@ -32,6 +41,9 @@ local function main()
       end
 
       if package:is_installing() then
+        package:get_install_handle():if_present(function(handle)
+          capture_output(name, handle)
+        end)
         package:once("install:success", function()
           finish(true)
         end)
@@ -39,7 +51,7 @@ local function main()
           finish(false)
         end)
       else
-        package:install({}, finish)
+        capture_output(name, package:install({}, finish))
       end
     end
   end
@@ -48,6 +60,11 @@ local function main()
     return next(pending) == nil
   end, 200)
   assert(all_finished, "timed out while installing Mason packages: " .. table.concat(vim.tbl_keys(pending), ", "))
+  for _, name in ipairs(failed) do
+    io.stderr:write(("::group::Mason install output: %s\n"):format(name))
+    io.stderr:write(table.concat(install_output[name] or { "(no output captured)\n" }, ""))
+    io.stderr:write("\n::endgroup::\n")
+  end
   assert(#failed == 0, "Mason packages failed to install: " .. table.concat(failed, ", "))
 end
 
